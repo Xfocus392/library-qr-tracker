@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Library QR Circulation Scanner</title>
+  <script src="https://unpkg.com"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background-color: #f4f6f9;
+      margin: 0;
+      padding: 20px;
+      text-align: center;
+      color: #333;
+    }
+    .container {
+      max-width: 420px;
+      margin: auto;
+      background: white;
+      padding: 20px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+    }
+    h2 { margin-top: 0; color: #1a73e8; }
+    #reader {
+      width: 100%;
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 15px;
+    }
+    input, select, button {
+      width: 100%;
+      padding: 12px;
+      margin: 8px 0;
+      font-size: 16px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      box-sizing: border-box;
+    }
+    button {
+      background-color: #1a73e8;
+      color: white;
+      font-weight: bold;
+      border: none;
+      cursor: pointer;
+    }
+    button:active { background-color: #1557b0; }
+    #status {
+      margin-top: 12px;
+      font-weight: bold;
+      padding: 10px;
+      border-radius: 6px;
+    }
+    .success { background-color: #e6f4ea; color: #137333; }
+    .error { background-color: #fce8e6; color: #c5221f; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <h2>📚 Library QR Tracker</h2>
+  
+  <!-- Live Camera QR Scanner -->
+  <div id="reader"></div>
+
+  <input type="text" id="bookId" placeholder="Scanned Book ID (e.g., BK_101)" required>
+  <input type="text" id="studentId" placeholder="Student ID (e.g., STU_22)" required>
+  
+  <select id="action">
+    <option value="ISSUE">📤 ISSUE Book</option>
+    <option value="RETURN">📥 RETURN Book</option>
+  </select>
+
+  <button onclick="logToGoogleSheets()">Submit to Google Sheets</button>
+  <div id="status"></div>
+</div>
+
+<script>
+  // PASTE YOUR GOOGLE APPS SCRIPT WEB APP URL BELOW
+  const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyfL5WpeXAfEVwKM1MGL4g_ow5FgpQV1lBWZS2gNtUcmBZa1OVRwXHfX6b7PIzjt5XGYQ/exec";
+
+  // Beep sound on successful scan
+  function playBeep() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(800, ctx.currentTime);
+    osc.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.12);
+  }
+
+  // Handle QR Code Scan
+  function onScanSuccess(decodedText) {
+    const bookInput = document.getElementById("bookId");
+    if (bookInput.value !== decodedText) {
+      bookInput.value = decodedText;
+      playBeep();
+      showStatus("Scanned: " + decodedText, "success");
+    }
+  }
+
+  // Start Back Camera Automatically
+  const html5QrCode = new Html5Qrcode("reader");
+  html5QrCode.start(
+    { facingMode: "environment" },
+    { fps: 10, qrbox: { width: 220, height: 220 } },
+    onScanSuccess
+  ).catch(err => {
+    showStatus("Camera Error: Ensure HTTPS is enabled.", "error");
+  });
+
+  // Send Data to Google Sheets
+  function logToGoogleSheets() {
+    const book = document.getElementById("bookId").value.trim();
+    const student = document.getElementById("studentId").value.trim();
+    const action = document.getElementById("action").value;
+
+    if (!book || !student) {
+      showStatus("Please enter both Book ID and Student ID.", "error");
+      return;
+    }
+
+    showStatus("Logging to Google Sheets...", "");
+
+    const url = `${GOOGLE_SCRIPT_URL}?book=${encodeURIComponent(book)}&student=${encodeURIComponent(student)}&action=${encodeURIComponent(action)}`;
+
+    fetch(url, { mode: "no-cors" })
+      .then(() => {
+        showStatus(`✅ Logged: ${book} (${action}) for ${student}`, "success");
+        document.getElementById("bookId").value = ""; // Clear book field for next scan
+      })
+      .catch(err => {
+        showStatus("❌ Network Error: " + err, "error");
+      });
+  }
+
+  function showStatus(message, type) {
+    const statusDiv = document.getElementById("status");
+    statusDiv.className = type;
+    statusDiv.innerText = message;
+  }
+</script>
+
+</body>
+</html>
