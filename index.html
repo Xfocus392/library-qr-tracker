@@ -4,7 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Library QR Circulation Scanner</title>
-  <script src="https://unpkg.com"></script>
   <style>
     body {
       font-family: 'Segoe UI', Arial, sans-serif;
@@ -23,11 +22,13 @@
       box-shadow: 0 4px 12px rgba(0,0,0,0.1);
     }
     h2 { margin-top: 0; color: #1a73e8; }
-    #reader {
+    video {
       width: 100%;
+      max-height: 240px;
+      object-fit: cover;
       border-radius: 8px;
-      overflow: hidden;
-      margin-bottom: 15px;
+      background: #000;
+      margin-bottom: 12px;
     }
     input, select, button {
       width: 100%;
@@ -45,7 +46,7 @@
       border: none;
       cursor: pointer;
     }
-    button:active { background-color: #1557b0; }
+    .btn-cam { background-color: #34a853; margin-bottom: 12px; }
     #status {
       margin-top: 12px;
       font-weight: bold;
@@ -61,8 +62,8 @@
 <div class="container">
   <h2>📚 Library QR Tracker</h2>
   
-  <!-- Live Camera QR Scanner -->
-  <div id="reader"></div>
+  <video id="preview" playsinline></video>
+  <button type="button" class="btn-cam" onclick="startCamera()">📷 Start Camera Scanner</button>
 
   <input type="text" id="bookId" placeholder="Scanned Book ID (e.g., BK_101)" required>
   <input type="text" id="studentId" placeholder="Student ID (e.g., STU_22)" required>
@@ -72,15 +73,17 @@
     <option value="RETURN">📥 RETURN Book</option>
   </select>
 
-  <button onclick="logToGoogleSheets()">Submit to Google Sheets</button>
+  <button type="button" onclick="logToGoogleSheets()">Submit to Google Sheets</button>
   <div id="status"></div>
 </div>
 
 <script>
   // PASTE YOUR GOOGLE APPS SCRIPT WEB APP URL BELOW
-  const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyfL5WpeXAfEVwKM1MGL4g_ow5FgpQV1lBWZS2gNtUcmBZa1OVRwXHfX6b7PIzjt5XGYQ/exec";
+  const GOOGLE_SCRIPT_URL = "YOUR_GOOGLE_WEB_APP_URL";
 
-  // Beep sound on successful scan
+  const video = document.getElementById("preview");
+  let scanning = false;
+
   function playBeep() {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const osc = ctx.createOscillator();
@@ -91,27 +94,44 @@
     osc.stop(ctx.currentTime + 0.12);
   }
 
-  // Handle QR Code Scan
-  function onScanSuccess(decodedText) {
-    const bookInput = document.getElementById("bookId");
-    if (bookInput.value !== decodedText) {
-      bookInput.value = decodedText;
-      playBeep();
-      showStatus("Scanned: " + decodedText, "success");
+  async function startCamera() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" }
+      });
+      video.srcObject = stream;
+      await video.play();
+      showStatus("Camera active! Point at a QR code.", "success");
+
+      if ("BarcodeDetector" in window) {
+        const detector = new BarcodeDetector({ formats: ["qr_code"] });
+        scanning = true;
+        scanLoop(detector);
+      } else {
+        showStatus("Camera on, but BarcodeDetector not supported in this browser.", "error");
+      }
+    } catch (err) {
+      showStatus("Camera permission denied or unavailable: " + err.message, "error");
     }
   }
 
-  // Start Back Camera Automatically
-  const html5QrCode = new Html5Qrcode("reader");
-  html5QrCode.start(
-    { facingMode: "environment" },
-    { fps: 10, qrbox: { width: 220, height: 220 } },
-    onScanSuccess
-  ).catch(err => {
-    showStatus("Camera Error: Ensure HTTPS is enabled.", "error");
-  });
+  async function scanLoop(detector) {
+    if (!scanning) return;
+    try {
+      const barcodes = await detector.detect(video);
+      if (barcodes.length > 0) {
+        const code = barcodes[0].rawValue;
+        const bookInput = document.getElementById("bookId");
+        if (bookInput.value !== code) {
+          bookInput.value = code;
+          playBeep();
+          showStatus("✅ Scanned QR: " + code, "success");
+        }
+      }
+    } catch (e) {}
+    requestAnimationFrame(() => scanLoop(detector));
+  }
 
-  // Send Data to Google Sheets
   function logToGoogleSheets() {
     const book = document.getElementById("bookId").value.trim();
     const student = document.getElementById("studentId").value.trim();
@@ -129,7 +149,7 @@
     fetch(url, { mode: "no-cors" })
       .then(() => {
         showStatus(`✅ Logged: ${book} (${action}) for ${student}`, "success");
-        document.getElementById("bookId").value = ""; // Clear book field for next scan
+        document.getElementById("bookId").value = "";
       })
       .catch(err => {
         showStatus("❌ Network Error: " + err, "error");
