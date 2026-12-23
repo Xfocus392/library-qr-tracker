@@ -24,12 +24,31 @@
     h2 { margin-top: 0; color: #1a73e8; }
     video {
       width: 100%;
-      max-height: 240px;
+      max-height: 220px;
       object-fit: cover;
       border-radius: 8px;
       background: #000;
       margin-bottom: 12px;
     }
+    #bookCard {
+      display: none;
+      background: #f8f9fa;
+      border: 1px solid #dadce0;
+      border-radius: 8px;
+      padding: 12px;
+      margin: 10px 0;
+      text-align: left;
+    }
+    #bookCard p { margin: 4px 0; font-size: 14px; }
+    .badge {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: bold;
+    }
+    .avail { background: #e6f4ea; color: #137333; }
+    .issued { background: #fce8e6; color: #c5221f; }
     input, select, button {
       width: 100%;
       padding: 12px;
@@ -46,7 +65,7 @@
       border: none;
       cursor: pointer;
     }
-    .btn-cam { background-color: #34a853; margin-bottom: 12px; }
+    .btn-cam { background-color: #34a853; margin-bottom: 10px; }
     #status {
       margin-top: 12px;
       font-weight: bold;
@@ -65,7 +84,14 @@
   <video id="preview" playsinline></video>
   <button type="button" class="btn-cam" onclick="startCamera()">📷 Start Camera Scanner</button>
 
-  <input type="text" id="bookId" placeholder="Scanned Book ID (e.g., BK_101)" required>
+  <input type="text" id="bookId" placeholder="Book ID (e.g., BK_101)" onchange="lookupBook(this.value)" required>
+  
+  <!-- Live Book Info Card -->
+  <div id="bookCard">
+    <p><strong>Title:</strong> <span id="bookTitle">Checking...</span></p>
+    <p><strong>Status:</strong> <span id="bookStatusBadge" class="badge"></span> <span id="issuedHolder"></span></p>
+  </div>
+
   <input type="text" id="studentId" placeholder="Student ID (e.g., STU_22)" required>
   
   <select id="action">
@@ -73,7 +99,7 @@
     <option value="RETURN">📥 RETURN Book</option>
   </select>
 
-  <button type="button" onclick="logToGoogleSheets()">Submit to Google Sheets</button>
+  <button type="button" onclick="logToGoogleSheets()">Submit Transaction</button>
   <div id="status"></div>
 </div>
 
@@ -108,10 +134,10 @@
         scanning = true;
         scanLoop(detector);
       } else {
-        showStatus("Camera on, but BarcodeDetector not supported in this browser.", "error");
+        showStatus("BarcodeDetector not supported in this browser.", "error");
       }
     } catch (err) {
-      showStatus("Camera permission denied or unavailable: " + err.message, "error");
+      showStatus("Camera error: " + err.message, "error");
     }
   }
 
@@ -120,16 +146,50 @@
     try {
       const barcodes = await detector.detect(video);
       if (barcodes.length > 0) {
-        const code = barcodes[0].rawValue;
+        const code = barcodes[0].rawValue.trim();
         const bookInput = document.getElementById("bookId");
         if (bookInput.value !== code) {
           bookInput.value = code;
           playBeep();
-          showStatus("✅ Scanned QR: " + code, "success");
+          lookupBook(code);
         }
       }
     } catch (e) {}
     requestAnimationFrame(() => scanLoop(detector));
+  }
+
+  function lookupBook(bookId) {
+    if (!bookId) return;
+    const card = document.getElementById("bookCard");
+    const titleEl = document.getElementById("bookTitle");
+    const badgeEl = document.getElementById("bookStatusBadge");
+    const holderEl = document.getElementById("issuedHolder");
+
+    card.style.display = "block";
+    titleEl.innerText = "Fetching book record...";
+    badgeEl.innerText = "";
+    badgeEl.className = "badge";
+    holderEl.innerText = "";
+
+    fetch(`${GOOGLE_SCRIPT_URL}?mode=lookup&book=${encodeURIComponent(bookId)}`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.found) {
+          titleEl.innerText = data.title;
+          badgeEl.innerText = data.status;
+          badgeEl.className = "badge " + (data.status === "Available" ? "avail" : "issued");
+          holderEl.innerText = data.status === "Issued" ? `(to ${data.issuedTo})` : "";
+          // Auto-select RETURN if currently Issued, or ISSUE if Available
+          document.getElementById("action").value = (data.status === "Issued") ? "RETURN" : "ISSUE";
+        } else {
+          titleEl.innerText = "Book ID not found in catalog";
+          badgeEl.innerText = "Unregistered";
+          badgeEl.className = "badge issued";
+        }
+      })
+      .catch(() => {
+        titleEl.innerText = "Could not load details";
+      });
   }
 
   function logToGoogleSheets() {
@@ -142,17 +202,18 @@
       return;
     }
 
-    showStatus("Logging to Google Sheets...", "");
+    showStatus("Updating catalog & logs...", "");
 
-    const url = `${GOOGLE_SCRIPT_URL}?book=${encodeURIComponent(book)}&student=${encodeURIComponent(student)}&action=${encodeURIComponent(action)}`;
+    const url = `${GOOGLE_SCRIPT_URL}?mode=log&book=${encodeURIComponent(book)}&student=${encodeURIComponent(student)}&action=${encodeURIComponent(action)}`;
 
-    fetch(url, { mode: "no-cors" })
-      .then(() => {
-        showStatus(`✅ Logged: ${book} (${action}) for ${student}`, "success");
-        document.getElementById("bookId").value = "";
+    fetch(url)
+      .then(res => res.json())
+      .then(data => {
+        showStatus(`✅ ${action}: "${data.title}" (${data.status})`, "success");
+        lookupBook(book); // Refresh live status badge on screen
       })
       .catch(err => {
-        showStatus("❌ Network Error: " + err, "error");
+        showStatus("❌ Error: " + err, "error");
       });
   }
 
